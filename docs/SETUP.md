@@ -80,7 +80,17 @@ Re-run the CD workflow. Both environments now deploy for real, are smoke-tested,
 
 ## 6. Turn on self-gating
 
-Once production is live, add one more **repository variable**:
+First keep the production instance warm. Aegis stores its ledger in SQLite inside the instance, so if production scales to zero while you wait to approve a release, it forgets that staging succeeded and the promotion rule blocks the deploy. Add this to `infra/gcp/terraform.tfvars` and re-apply (about US$8–10/month; new Google Cloud accounts get free credits):
+
+```hcl
+min_instances = { production = 1 }
+```
+
+```bash
+terraform -chdir=infra/gcp apply
+```
+
+Then add one more **repository variable**:
 
 | Variable | Value |
 | --- | --- |

@@ -155,7 +155,7 @@ resource "google_secret_manager_secret_iam_member" "runtime_reads_admin_token" {
 
 # ----------------------------------------------------------------------------
 # Cloud Run services. Terraform owns the service shell (scaling, identity,
-# IAM); the pipeline owns the image and env vars, hence ignore_changes.
+# IAM); the pipeline owns the image and env vars (see ignore_changes).
 # ----------------------------------------------------------------------------
 resource "google_cloud_run_v2_service" "aegis" {
   for_each            = toset(var.environments)
@@ -168,7 +168,9 @@ resource "google_cloud_run_v2_service" "aegis" {
     service_account = google_service_account.runtime.email
 
     scaling {
-      min_instance_count = 0
+      # 0 = scale to zero (free). Set production to 1 when self-gating is on,
+      # otherwise an idle instance loses its SQLite ledger (see docs/SETUP.md).
+      min_instance_count = lookup(var.min_instances, each.key, 0)
       # SQLite is a single-writer store; see docs/ARCHITECTURE.md for scaling out.
       max_instance_count = 1
     }
@@ -187,7 +189,16 @@ resource "google_cloud_run_v2_service" "aegis" {
   }
 
   lifecycle {
-    ignore_changes = [template, client, client_version]
+    # Only ignore what the pipeline sets on each deploy, so Terraform still
+    # manages scaling, resources and the runtime identity.
+    ignore_changes = [
+      client,
+      client_version,
+      labels,
+      template[0].labels,
+      template[0].containers[0].image,
+      template[0].containers[0].env,
+    ]
   }
 
   depends_on = [google_project_service.apis]
