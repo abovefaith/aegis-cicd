@@ -1,0 +1,148 @@
+name: Container (reusable)
+
+# Builds, scans, publishes and attests the image. Called by cd.yml.
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: Version string (package version + short commit SHA).
+        value: ${{ jobs.publish.outputs.version }}
+      image:
+        description: Immutable image reference (by digest) to deploy.
+        value: ${{ jobs.publish.outputs.image }}
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Build, scan, publish & attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write      # push to GHCR
+      id-token: write      # sign attestations + federate to Google Cloud
+      attestations: write  # store build provenance
+    outputs:
+      version: ${{ steps.vars.outputs.version }}
+      image: ${{ steps.gcp-copy.outputs.image || steps.ghcr.outputs.image }}
+    env:
+      GCP_ENABLED: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_PUBLISHER_SA != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute image name and version
+        id: vars
+        run: |
+          echo "ghcr=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version package.json)-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      # Gate publishing on a clean scan: a vulnerable image never reaches a registry.
+      - uses: ./.github/actions/build-and-scan
+        with:
+          version: ${{ steps.vars.outputs.version }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.vars.outputs.ghcr }}
+          tags: |
+            type=raw,value=${{ steps.vars.outputs.version }}
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Push image (reuses the scanned layers from cache)
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            APP_VERSION=${{ steps.vars.outputs.version }}
+          cache-from: type=gha,scope=aegis
+          # Single-platform manifest; provenance is attached by GitHub attestations below.
+          provenance: false
+
+      - name: Output GHCR reference
+        id: ghcr
+        env:
+          IMAGE: ${{ steps.vars.outputs.ghcr }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: echo "image=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance (SLSA, Sigstore-signed)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.ghcr }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Generate SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.ghcr.outputs.image }}
+          format: cyclonedx
+          output: sbom.cdx.json
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+      # ---- Optional: mirror to Google Artifact Registry for Cloud Run --------------
+      - name: Authenticate to Google Cloud (OIDC, no keys)
+        id: gcp-auth
+        if: env.GCP_ENABLED == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PUBLISHER_SA }}
+          token_format: access_token
+
+      - name: Log in to Artifact Registry
+        if: env.GCP_ENABLED == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ vars.GCP_REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp-auth.outputs.access_token }}
+
+      - name: Copy image to Artifact Registry
+        id: gcp-copy
+        if: env.GCP_ENABLED == 'true'
+        env:
+          SOURCE: ${{ steps.ghcr.outputs.image }}
+          TARGET: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_ARTIFACT_REPO }}/aegis
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          docker buildx imagetools create --tag "${TARGET}:${VERSION}" "${SOURCE}"
+          digest=$(docker buildx imagetools inspect "${TARGET}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "image=${TARGET}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.gcp-copy.outputs.image || steps.ghcr.outputs.image }}
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          {
+            echo "### Container published"
+            echo "- Version: \`${VERSION}\`"
+            echo "- Image: \`${IMAGE}\`"
+            echo "- Verify provenance: \`gh attestation verify oci://${IMAGE} --repo ${GITHUB_REPOSITORY}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

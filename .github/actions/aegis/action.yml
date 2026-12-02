@@ -1,0 +1,58 @@
+name: Aegis deployment gate
+description: >
+  Ask an Aegis server whether a deployment is allowed (`gate`) or record its
+  outcome in the audit ledger (`record`). Authenticates with the job's GitHub
+  OIDC token, so no secrets are needed. Requires `permissions: id-token: write`
+  and the job must run in the GitHub Environment it deploys to.
+
+inputs:
+  command:
+    description: "`gate` or `record`."
+    required: true
+  aegis-url:
+    description: Base URL of the Aegis server.
+    required: true
+  service:
+    description: Service name.
+    required: true
+  environment:
+    description: Target environment (must equal the job's `environment:`).
+    required: true
+  version:
+    description: Version being deployed.
+    required: true
+  status:
+    description: "For `record`: in_progress, success, failure or rolled_back."
+    required: false
+    default: success
+  url:
+    description: "For `record`: URL of the deployed service."
+    required: false
+    default: ""
+  audience:
+    description: OIDC audience the Aegis server expects.
+    required: false
+    default: aegis
+
+outputs:
+  allowed:
+    description: "For `gate`: 'true' or 'false'."
+    value: ${{ steps.call.outputs.allowed }}
+
+runs:
+  using: composite
+  steps:
+    - id: call
+      shell: bash
+      # Inputs are passed through env and never interpolated into the script
+      # body, which prevents script injection via crafted input values.
+      env:
+        AEGIS_COMMAND: ${{ inputs.command }}
+        AEGIS_URL: ${{ inputs.aegis-url }}
+        AEGIS_SERVICE: ${{ inputs.service }}
+        AEGIS_ENVIRONMENT: ${{ inputs.environment }}
+        AEGIS_VERSION: ${{ inputs.version }}
+        AEGIS_STATUS: ${{ inputs.status }}
+        AEGIS_DEPLOY_URL: ${{ inputs.url }}
+        AEGIS_AUDIENCE: ${{ inputs.audience }}
+      run: bash "${GITHUB_ACTION_PATH}/aegis.sh"

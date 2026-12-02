@@ -1,0 +1,61 @@
+name: Build and scan container image
+description: >
+  Build the Docker image locally (with GitHub Actions layer cache), smoke test
+  the running container, and fail on fixable HIGH/CRITICAL vulnerabilities
+  before anything is published.
+
+inputs:
+  tag:
+    description: Local tag for the scanned image.
+    required: false
+    default: aegis:scan
+  version:
+    description: Value baked into the image as APP_VERSION.
+    required: false
+    default: dev
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build image (local, layer-cached)
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        load: true
+        push: false
+        tags: ${{ inputs.tag }}
+        build-args: |
+          GIT_SHA=${{ github.sha }}
+          APP_VERSION=${{ inputs.version }}
+        cache-from: type=gha,scope=aegis
+        cache-to: type=gha,scope=aegis,mode=max
+
+    - name: Smoke test the hardened container
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.tag }}
+      run: |
+        docker run -d --name aegis-smoke --read-only --tmpfs /tmp --cap-drop ALL \
+          --security-opt no-new-privileges -v aegis-smoke:/data -p 8080:8080 "$IMAGE"
+        trap 'docker logs aegis-smoke; docker rm -f aegis-smoke >/dev/null' EXIT
+        for _ in $(seq 1 20); do
+          if curl -fsS http://127.0.0.1:8080/readyz; then break; fi
+          sleep 1
+        done
+        echo
+        curl -fsS http://127.0.0.1:8080/api/v1/info | jq -e --arg sha "$GITHUB_SHA" '.gitSha == $sha'
+        uid=$(docker exec aegis-smoke id -u)
+        if [[ "$uid" == "0" ]]; then echo "::error::container runs as root"; exit 1; fi
+
+    - name: Scan image for vulnerabilities and secrets
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ inputs.tag }}
+        format: table
+        exit-code: "1"
+        ignore-unfixed: true
+        severity: CRITICAL,HIGH
+        scanners: vuln,secret

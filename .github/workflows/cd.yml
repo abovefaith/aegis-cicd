@@ -1,0 +1,58 @@
+name: CD
+
+# main -> CI -> build/scan/publish -> staging -> (approval) -> production
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions: {}
+
+# Never cancel an in-flight release; queue the next one instead.
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  container:
+    name: Container
+    needs: ci
+    uses: ./.github/workflows/_container.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  staging:
+    name: Staging
+    needs: container
+    uses: ./.github/workflows/_deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: staging
+      image: ${{ needs.container.outputs.image }}
+      version: ${{ needs.container.outputs.version }}
+
+  production:
+    name: Production
+    needs: [container, staging]
+    uses: ./.github/workflows/_deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: production
+      image: ${{ needs.container.outputs.image }}
+      version: ${{ needs.container.outputs.version }}

@@ -1,0 +1,29 @@
+# Local production-like run:  docker compose up --build
+# Then open http://localhost:8080
+services:
+  aegis:
+    build:
+      context: .
+      args:
+        GIT_SHA: local
+        APP_VERSION: local
+    ports:
+      - "8080:8080"
+    environment:
+      LOG_LEVEL: info
+      TRUSTED_REPOSITORIES: ${TRUSTED_REPOSITORIES:-octo-org/aegis-cicd}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    volumes:
+      - aegis-data:/data
+    # Hardening: immutable root filesystem, no Linux capabilities, no privilege escalation.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  aegis-data:

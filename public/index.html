@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aegis · Deployment Gate</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z' fill='%234f7cff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z" /></svg>
+        <div>
+          <h1>Aegis</h1>
+          <p>Deployment gate &amp; audit ledger for GitHub Actions</p>
+        </div>
+      </div>
+      <div class="meta" id="meta">loading…</div>
+    </header>
+
+    <main>
+      <section>
+        <h2>What's running where</h2>
+        <div id="state" class="cards"><p class="empty">No successful deployments yet.</p></div>
+      </section>
+
+      <section>
+        <h2>Change freezes</h2>
+        <div id="freezes"><p class="empty">No active or upcoming freezes.</p></div>
+      </section>
+
+      <section>
+        <h2>Gate decisions</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>When</th><th>Service</th><th>Env</th><th>Version</th><th>Result</th><th>Reasons</th><th>Ref</th><th>Actor</th></tr>
+            </thead>
+            <tbody id="decisions"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
+        <h2>Deployment ledger</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>When</th><th>Service</th><th>Env</th><th>Version</th><th>Status</th><th>Commit</th><th>Actor</th><th>Run</th></tr>
+            </thead>
+            <tbody id="deployments"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer>Read-only view · refreshes every 5s · <a href="/metrics">/metrics</a> · <a href="/api/v1/info">/api/v1/info</a></footer>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

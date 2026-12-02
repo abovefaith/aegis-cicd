@@ -1,0 +1,22 @@
+name: Setup Node project
+description: Install Node.js (version from .nvmrc unless overridden) with npm caching, then install dependencies reproducibly.
+
+inputs:
+  node-version:
+    description: Node.js version to use. Defaults to the version pinned in .nvmrc.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        node-version-file: ${{ inputs.node-version == '' && '.nvmrc' || '' }}
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci --no-audit --no-fund

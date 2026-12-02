@@ -1,0 +1,169 @@
+name: Deploy (reusable)
+
+# One parameterised deployment job reused for every environment. Environment-
+# specific settings (Cloud Run service name, required reviewers, wait timers)
+# live on the GitHub Environment itself, not in this file.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment to deploy to (staging, production, ...).
+        required: true
+        type: string
+      image:
+        description: Image reference pinned by digest.
+        required: true
+        type: string
+      version:
+        description: Version string used for promotion tracking.
+        required: true
+        type: string
+    outputs:
+      url:
+        description: URL of the deployed service.
+        value: ${{ jobs.deploy.outputs.url }}
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Binding the job to an Environment enforces its protection rules and puts
+    # `environment:<name>` into the OIDC token, which both Aegis and Google
+    # Cloud use to scope what this job may do.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      SERVICE: aegis
+      AEGIS_ENABLED: ${{ vars.AEGIS_URL != '' }}
+      GCP_ENABLED: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.CLOUD_RUN_SERVICE != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Aegis deployment gate
+        id: gate
+        if: env.AEGIS_ENABLED == 'true'
+        uses: ./.github/actions/aegis
+        with:
+          command: gate
+          aegis-url: ${{ vars.AEGIS_URL }}
+          service: ${{ env.SERVICE }}
+          environment: ${{ inputs.environment }}
+          version: ${{ inputs.version }}
+
+      - name: Record deployment start
+        if: env.AEGIS_ENABLED == 'true'
+        uses: ./.github/actions/aegis
+        with:
+          command: record
+          status: in_progress
+          aegis-url: ${{ vars.AEGIS_URL }}
+          service: ${{ env.SERVICE }}
+          environment: ${{ inputs.environment }}
+          version: ${{ inputs.version }}
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: env.GCP_ENABLED == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - name: Set up gcloud
+        if: env.GCP_ENABLED == 'true'
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Remember the currently serving revision (rollback target)
+        id: previous
+        if: env.GCP_ENABLED == 'true'
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          REGION: ${{ vars.GCP_REGION }}
+        run: |
+          rev=$(gcloud run services describe "$CLOUD_RUN_SERVICE" --region "$REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || true)
+          echo "revision=${rev}" >> "$GITHUB_OUTPUT"
+          echo "Previous revision: ${rev:-<none>}"
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        if: env.GCP_ENABLED == 'true'
+        uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
+        with:
+          service: ${{ vars.CLOUD_RUN_SERVICE }}
+          region: ${{ vars.GCP_REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          image: ${{ inputs.image }}
+          env_vars: |-
+            TRUSTED_REPOSITORIES=${{ github.repository }}
+            OIDC_AUDIENCE=aegis
+            PROTECTED_ENVIRONMENTS=production
+            LOG_LEVEL=info
+          secrets: |-
+            ADMIN_TOKEN=${{ vars.CLOUD_RUN_SERVICE }}-admin-token:latest
+
+      - name: Smoke test (readiness + correct commit is live)
+        id: smoke
+        if: env.GCP_ENABLED == 'true'
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          for _ in $(seq 1 15); do
+            if curl -fsS "$URL/readyz"; then break; fi
+            sleep 4
+          done
+          live=$(curl -fsS "$URL/api/v1/info" | jq -r .gitSha)
+          if [[ "$live" != "$GITHUB_SHA" ]]; then
+            echo "::error::Expected ${GITHUB_SHA} to be live but found ${live}"
+            exit 1
+          fi
+          echo "Verified ${GITHUB_SHA} is serving at ${URL}"
+
+      - name: Roll back on failed smoke test
+        id: rollback
+        if: failure() && steps.deploy.outcome == 'success' && steps.previous.outputs.revision != ''
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          REGION: ${{ vars.GCP_REGION }}
+          PREVIOUS: ${{ steps.previous.outputs.revision }}
+        run: |
+          echo "::warning::Smoke test failed; routing 100% of traffic back to ${PREVIOUS}"
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" --region "$REGION" --to-revisions "${PREVIOUS}=100"
+
+      - name: Dry run (cloud not configured)
+        if: env.GCP_ENABLED != 'true'
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          {
+            echo "### Dry run: ${ENVIRONMENT}"
+            echo "Google Cloud variables are not configured, so nothing was deployed."
+            echo "Would deploy \`${IMAGE}\` (version \`${VERSION}\`). See docs/SETUP.md to enable real deployments."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record deployment outcome
+        if: always() && env.AEGIS_ENABLED == 'true' && steps.gate.outcome == 'success'
+        uses: ./.github/actions/aegis
+        with:
+          command: record
+          status: ${{ job.status == 'success' && 'success' || (steps.rollback.outcome == 'success' && 'rolled_back' || 'failure') }}
+          url: ${{ steps.deploy.outputs.url }}
+          aegis-url: ${{ vars.AEGIS_URL }}
+          service: ${{ env.SERVICE }}
+          environment: ${{ inputs.environment }}
+          version: ${{ inputs.version }}
