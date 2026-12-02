@@ -5,8 +5,8 @@ This guide takes you from a fresh clone to a live, self-gating deployment on Goo
 ## 1. Create the GitHub repository
 
 ```bash
-# Replace OWNER everywhere with your GitHub username (badges, CODEOWNERS, docs)
-grep -rl OWNER --exclude-dir={node_modules,.git} . | xargs sed -i 's/OWNER/your-username/g'
+# Replace your-username everywhere with your GitHub username (badges, CODEyour-usernameS, docs)
+grep -rl your-username --exclude-dir={node_modules,.git} . | xargs sed -i 's/your-username/your-username/g'
 
 git remote add origin https://github.com/your-username/aegis-cicd.git
 git push -u origin main

@@ -100,9 +100,9 @@ flowchart LR
 ```mermaid
 flowchart LR
   subgraph tokens [GitHub OIDC subject claim]
-    t1["repo:OWNER/aegis-cicd:ref:refs/heads/main"]
-    t2["repo:OWNER/aegis-cicd:environment:staging"]
-    t3["repo:OWNER/aegis-cicd:environment:production"]
+    t1["repo:your-username/aegis-cicd:ref:refs/heads/main"]
+    t2["repo:your-username/aegis-cicd:environment:staging"]
+    t3["repo:your-username/aegis-cicd:environment:production"]
   end
   t1 --> pub[aegis-publisher SA<br/>artifactregistry.writer]
   t2 --> dep[aegis-deployer SA<br/>run.developer on aegis-* services]

@@ -40,7 +40,7 @@ Please **don't open a public issue**. Use GitHub's [private vulnerability report
 - Images are deployed **by digest**, never by tag.
 - **SLSA build provenance** is attached to every image and signed via Sigstore. Verify it with:
   ```bash
-  gh attestation verify oci://ghcr.io/OWNER/aegis-cicd@sha256:... --repo OWNER/aegis-cicd
+  gh attestation verify oci://ghcr.io/your-username/aegis-cicd@sha256:... --repo your-username/aegis-cicd
   ```
 - A CycloneDX SBOM is published as a workflow artifact.
 - `npm ci` uses the lockfile; `npm audit signatures` verifies registry signatures; dependency review blocks PRs that add HIGH-severity or GPL/AGPL dependencies.
@@ -54,7 +54,7 @@ Please **don't open a public issue**. Use GitHub's [private vulnerability report
 **Change control** (configured in GitHub, see [docs/SETUP.md](docs/SETUP.md))
 - Ruleset on `main`: PR required, status checks required, linear history, no force-push.
 - The `production` environment requires reviewer approval and only accepts deployments from `main`.
-- CODEOWNERS requires owner review for `.github/`, `infra/` and `src/auth/`.
+- CODEyour-usernameS requires owner review for `.github/`, `infra/` and `src/auth/`.
 
 ## Runtime hardening
 

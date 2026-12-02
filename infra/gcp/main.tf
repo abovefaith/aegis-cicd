@@ -1,6 +1,6 @@
 locals {
   # GitHub OIDC `sub` claims. Jobs bound to an Environment get
-  # repo:OWNER/REPO:environment:NAME; other jobs get repo:OWNER/REPO:ref:REF.
+  # repo:your-username/REPO:environment:NAME; other jobs get repo:your-username/REPO:ref:REF.
   publisher_subject = "repo:${var.github_repository}:ref:${var.publish_ref}"
   deployer_subjects = { for env in var.environments : env => "repo:${var.github_repository}:environment:${env}" }
   pool_principal    = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/subject"

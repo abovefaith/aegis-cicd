@@ -1,6 +1,6 @@
 # Changes to pipelines, infrastructure and auth code need an owner's review.
-# Replace OWNER with your GitHub username.
-*                    @OWNER
-/.github/            @OWNER
-/infra/              @OWNER
-/src/auth/           @OWNER
+# Replace your-username with your GitHub username.
+*                    @your-username
+/.github/            @your-username
+/infra/              @your-username
+/src/auth/           @your-username

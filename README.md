@@ -4,8 +4,8 @@
 
 **A deployment gate and audit ledger for GitHub Actions, shipped by the production-grade pipeline it protects.**
 
-[![CI](https://github.com/OWNER/aegis-cicd/actions/workflows/cd.yml/badge.svg)](https://github.com/OWNER/aegis-cicd/actions/workflows/cd.yml)
-[![Security](https://github.com/OWNER/aegis-cicd/actions/workflows/security.yml/badge.svg)](https://github.com/OWNER/aegis-cicd/actions/workflows/security.yml)
+[![CI](https://github.com/your-username/aegis-cicd/actions/workflows/cd.yml/badge.svg)](https://github.com/your-username/aegis-cicd/actions/workflows/cd.yml)
+[![Security](https://github.com/your-username/aegis-cicd/actions/workflows/security.yml/badge.svg)](https://github.com/your-username/aegis-cicd/actions/workflows/security.yml)
 ![Node](https://img.shields.io/badge/node-22%20%7C%2024-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Auth](https://img.shields.io/badge/auth-GitHub%20OIDC%20(keyless)-black?logo=github)
@@ -28,7 +28,7 @@ The repo is also a **reference CI/CD implementation**. Aegis is built, scanned, 
 ## ⚡ 60-second demo (no cloud, Docker or secrets)
 
 ```bash
-git clone https://github.com/OWNER/aegis-cicd && cd aegis-cicd
+git clone https://github.com/your-username/aegis-cicd && cd aegis-cicd
 npm ci
 npm run demo          # then open http://localhost:8080
 ```
@@ -139,7 +139,7 @@ jobs:
       id-token: write                # lets the job request an OIDC token
       contents: read
     steps:
-      - uses: OWNER/aegis-cicd/.github/actions/aegis@main
+      - uses: your-username/aegis-cicd/.github/actions/aegis@main
         with:
           command: gate
           aegis-url: https://aegis.example.com
