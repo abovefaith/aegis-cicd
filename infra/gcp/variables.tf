@@ -25,6 +25,12 @@ variable "environments" {
   default     = ["staging", "production"]
 }
 
+variable "min_instances" {
+  description = "Minimum Cloud Run instances per environment (missing = 0, scale to zero)."
+  type        = map(number)
+  default     = {}
+}
+
 variable "publish_ref" {
   description = "Git ref whose workflow runs may push images."
   type        = string

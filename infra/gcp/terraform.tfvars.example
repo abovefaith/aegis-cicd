@@ -1,3 +1,6 @@
 project_id        = "my-gcp-project"
 region            = "us-central1"
 github_repository = "your-username/aegis-cicd"
+
+# Keep production warm once self-gating is enabled (AEGIS_URL set). ~US$8-10/month.
+# min_instances = { production = 1 }
