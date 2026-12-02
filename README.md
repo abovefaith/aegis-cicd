@@ -172,9 +172,157 @@ docker compose up --build   # production image, hardened runtime
 | `DATABASE_PATH` | `./data/aegis.db` | SQLite file (`:memory:` for ephemeral) |
 | `RATE_LIMIT_PER_MINUTE` | `300` | Per-IP limit (probes exempt) |
 
-## ☁️ Deploy it yourself
+## ☁️ Set up and deploy to Google Cloud
 
-Pushing to GitHub works out of the box: CI runs and the CD pipeline does a **dry run**. To deploy for real to Google Cloud Run, follow **[docs/SETUP.md](docs/SETUP.md)**. It takes about 15 minutes: `terraform apply`, set six repository variables, and configure the two environments.
+Pushing to GitHub works out of the box: CI runs and the CD pipeline does a **dry run** of each deployment. The steps below make it deploy for real to **Cloud Run**, using keyless OIDC authentication. It takes about 20 minutes. Repository rulesets, environment protection and debugging tips are in **[docs/SETUP.md](docs/SETUP.md)**.
+
+```mermaid
+flowchart LR
+  A[1. GCP project] --> B[2. Install tools] --> C[3. Sign in] --> D[4. terraform apply]
+  D --> E[5. Admin tokens] --> F[6. GitHub variables] --> G[7. Run CD + approve] --> H[8. Self-gating]
+```
+
+### Prerequisites
+
+- A Google account with **billing enabled**. New accounts get a $300 free trial.
+- This repository on GitHub, with the `staging` and `production` **environments** created (Settings → Environments). Add yourself as a required reviewer on `production`.
+
+### 1. Create a Google Cloud project
+
+In the [Cloud Console](https://console.cloud.google.com), open the project picker, choose **New project**, and name it `aegis-cicd`. Note the **Project ID** (e.g. `aegis-cicd-471209`) and make sure the project is linked to a billing account.
+
+### 2. Install the tools
+
+```powershell
+# Windows (PowerShell). On macOS: brew install --cask google-cloud-sdk && brew install terraform
+winget install -e --id Google.CloudSDK
+winget install -e --id Hashicorp.Terraform
+```
+
+Restart your terminal afterwards so both are on `PATH`.
+
+### 3. Sign in
+
+```bash
+export PROJECT_ID=your-project-id            # PowerShell: $env:PROJECT_ID="your-project-id"
+
+gcloud auth login                            # CLI access
+gcloud auth application-default login        # credentials Terraform uses
+gcloud config set project "$PROJECT_ID"
+gcloud auth application-default set-quota-project "$PROJECT_ID"
+```
+
+### 4. Provision the infrastructure
+
+```bash
+cd infra/gcp
+cp terraform.tfvars.example terraform.tfvars
+# edit terraform.tfvars: project_id = "<your project id>", github_repository = "<owner>/aegis-cicd"
+
+terraform init
+terraform plan     # review what will be created
+terraform apply
+```
+
+This creates:
+
+| Resource | Purpose |
+| --- | --- |
+| Workload Identity pool + GitHub OIDC provider | Exchanges GitHub tokens for short-lived Google credentials. Only this repository is accepted. |
+| `aegis-publisher` service account | Pushes images. Usable only by workflow runs on `main`. |
+| `aegis-deployer` service account | Deploys to Cloud Run. Usable only by jobs in the `staging` / `production` environments. |
+| `aegis-runtime` service account | Identity the app runs as (pulls images, reads its secret). |
+| Artifact Registry repo `aegis` | Container images, cleaned up after 30 days (latest 20 kept). |
+| Secret Manager `aegis-<env>-admin-token` | Admin API token for each environment. |
+| Cloud Run `aegis-staging`, `aegis-production` | The two environments. They start with a placeholder image. |
+
+### 5. Store the admin tokens
+
+Each token is generated and written straight into Secret Manager, so it never appears on screen, in Terraform state or in GitHub:
+
+```bash
+for env in staging production; do
+  openssl rand -hex 32 | gcloud secrets versions add "aegis-${env}-admin-token" --data-file=-
+done
+```
+
+### 6. Connect GitHub to Google Cloud
+
+Print the values to copy:
+
+```bash
+terraform output github_repository_variables
+terraform output github_environment_variables
+```
+
+Under **Settings → Secrets and variables → Actions → Variables**, add the six **repository variables**. They are identifiers, not secrets, which is why no GitHub *secrets* are needed at all:
+
+| Variable | Example |
+| --- | --- |
+| `GCP_PROJECT_ID` | `aegis-cicd-471209` |
+| `GCP_REGION` | `us-central1` |
+| `GCP_ARTIFACT_REPO` | `aegis` |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/123456789/locations/global/workloadIdentityPools/github-actions/providers/github-oidc` |
+| `GCP_PUBLISHER_SA` | `aegis-publisher@<project>.iam.gserviceaccount.com` |
+| `GCP_DEPLOYER_SA` | `aegis-deployer@<project>.iam.gserviceaccount.com` |
+
+Then open **Settings → Environments** and add one **environment variable** to each environment:
+
+| Environment | `CLOUD_RUN_SERVICE` |
+| --- | --- |
+| `staging` | `aegis-staging` |
+| `production` | `aegis-production` |
+
+### 7. Deploy
+
+Go to **Actions → CD → Run workflow** on `main`, or merge any pull request. The pipeline:
+
+1. runs CI, then builds, scans and attests the image and mirrors it to Artifact Registry;
+2. **deploys to staging** and smoke-tests it, checking that `/readyz` responds and `/api/v1/info` reports the deployed commit SHA;
+3. **pauses for your approval**. Click **Review deployments → production → Approve and deploy**;
+4. deploys to production with the same checks, and **rolls back automatically** if the smoke test fails.
+
+Get the live URLs:
+
+```bash
+terraform output service_urls
+```
+
+### 8. Turn on self-gating (optional)
+
+Make Aegis gate its own releases:
+
+1. **Keep production warm.** The ledger lives in SQLite inside the instance, so a scaled-to-zero instance would forget staging results while you wait to approve. Add `min_instances = { production = 1 }` to `terraform.tfvars` and run `terraform apply` (about US$8–10/month).
+2. Add the repository variable **`AEGIS_URL`** = your production URL.
+
+From then on, every deployment must pass the gate (freezes, protected refs, staging-before-production) and every outcome is recorded on the dashboard.
+
+### Cost
+
+| Item | Monthly cost at demo traffic |
+| --- | --- |
+| Cloud Run (scale to zero) | ~$0 (within free tier) |
+| Artifact Registry, Secret Manager, Workload Identity Federation | a few cents / free |
+| Production kept warm (step 8, optional) | ~$8–10 |
+
+### Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `Permission 'iam.serviceAccounts.getAccessToken' denied` | The job's OIDC subject doesn't match a binding. Images publish only from `main`, and deploy jobs must run with `environment:`. Check `github_repository` in `terraform.tfvars` matches `owner/repo` exactly. |
+| Deploy fails with `secret ... not found` / no versions | Step 5 was skipped for that environment. |
+| `denied: permission_denied: write_package` (GHCR) | An old `aegis-cicd` package is linked to another repo. Delete it under your profile → Packages, or grant this repo **Write** in its settings. |
+| Smoke test fails, traffic rolled back | Open the Cloud Run service → **Logs**. The ledger records the deploy as `rolled_back`. |
+| Gate denies with `promotion` after a long approval wait | Production scaled to zero and lost its ledger. Do step 8.1. |
+
+### Tear down
+
+```bash
+cd infra/gcp
+terraform destroy   # production has deletion_protection: set it to false first, or delete the service in the console
+```
+
+Then delete the repository variables (or just `GCP_WORKLOAD_IDENTITY_PROVIDER`). The pipeline goes back to dry runs automatically.
 
 ## 📁 Project layout
 
